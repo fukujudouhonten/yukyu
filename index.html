@@ -109,19 +109,30 @@ function showTop() {
         return '<optgroup label="' + esc(d || 'その他') + '">' + t.staff.filter(function (p) { return p.dept === d; }).map(function (p) { return '<option value="' + esc(p.no) + '">' + esc(p.name) + '</option>'; }).join('') + '</optgroup>';
       }).join('') + '</select></div>' +
       '<form class="card" id="al"><h2><label for="apw">管理者の方</label></h2><div class="row"><div class="grow"><input id="apw" type="password" autocomplete="current-password" placeholder="管理者パスワード" required></div><button>管理画面へ</button></div></form>';
-    $('who').onchange = function () { if (this.value) showLogin({ no: this.value, name: this.options[this.selectedIndex].text }); };
+    $('who').onchange = function () { var no = this.value; if (no) showLogin(t.staff.filter(function (p) { return p.no === no; })[0]); };
     $('al').onsubmit = function (ev) { ev.preventDefault(); call('adminLogin', [$('apw').value], function (r) { token = r.token; tab = 'status'; loadAdmin(); }); };
     renderRules(t);
     window.scrollTo(0, 0);
   });
 }
 function showLogin(person) {
+  if (person.reg) return showRegister(person);
   $('app').innerHTML = '<form class="card" id="lf"><h2>' + esc(person.name) + ' さん</h2>' +
     '<label for="pin">PIN</label><input id="pin" type="password" autocomplete="current-password" required>' +
-    '<p class="row"><button>ログイン</button><button type="button" class="sec" id="back">名前を選び直す</button></p><p class="muted">PINを忘れた・まだ持っていないときは会社に発行を頼んでください。</p></form>';
+    '<p class="row"><button>ログイン</button><button type="button" class="sec" id="back">名前を選び直す</button></p><p class="muted">PINを忘れたときは会社に伝えてください（PINを決め直せるようにします）。</p></form>';
   $('back').onclick = showTop;
   $('lf').onsubmit = function (ev) { ev.preventDefault(); call('login', [person.no, $('pin').value], function (r) { token = r.token; load(); }); };
   $('pin').focus();
+}
+function showRegister(person) {
+  $('app').innerHTML = '<form class="card" id="rf"><h2>' + esc(person.name) + ' さん</h2><p>はじめてのご利用です。<b>自分だけのPIN（数字6桁）</b>を決めてください。次からはこのPINでログインします。</p>' +
+    '<label for="r1">PIN（数字6桁）</label><input id="r1" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" required>' +
+    '<label for="r2">もう一度</label><input id="r2" type="password" inputmode="numeric" autocomplete="new-password" maxlength="6" required>' +
+    '<p class="muted">誕生日・電話番号・111111・123456 のような分かりやすい数字は避けてください。人に教えないでください。</p>' +
+    '<p class="row"><button>決定</button><button type="button" class="sec" id="back">名前を選び直す</button></p></form>';
+  $('back').onclick = showTop;
+  $('rf').onsubmit = function (ev) { ev.preventDefault(); call('registerPin', [person.no, $('r1').value, $('r2').value], function (r) { token = r.token; toast('PINを登録しました。'); load(); }); };
+  $('r1').focus();
 }
 /* ルールは全画面の下に常に表示する */
 function renderRules(t) {
@@ -309,6 +320,7 @@ function parseTimeCsv(text) {
   });
   return Object.keys(agg).map(function (k) { agg[k].hours = Math.round(agg[k].hours * 100) / 100; return agg[k]; });
 }
+var PIN_DAYS = 14;
 function ymLabel(ym) { var p = ym.split('-'), m = +p[1], pm = m === 1 ? 12 : m - 1; return p[0] + '年' + m + '月度（' + pm + '/26〜' + m + '/25）'; }
 function tabAtt(el) {
   var months = [], p = admin.currentYm.split('-').map(Number);
@@ -436,13 +448,17 @@ function tabPast(el) {
   $('af').onsubmit = function (ev) { ev.preventDefault(); call('addPastLeave', [token, $('ano').value, $('ad').value, $('ak').value, $('am').value, $('ads').checked], function () { reload('登録しました。'); }); };
 }
 function tabEmp(el) {
-  el.innerHTML = '<div class="card"><h2>従業員</h2><p class="muted">ここで追加・削除・退職日の入力をすると、トップの名前一覧にも反映されます。</p><button class="small" data-edit="">新しく追加</button>' + admin.employees.map(function (e) {
+  el.innerHTML = '<div class="card"><h2>従業員</h2><p class="muted">ここで追加・削除・退職日の入力をすると、トップの名前一覧にも反映されます。PINは本人が最初のログイン時に自分で決めます。「PIN登録を受け付ける」を押してから' + PIN_DAYS + '日以内に、本人がトップで名前を選ぶと登録画面が出ます。</p><div class="row"><button class="small" data-edit="">新しく追加</button><button class="small sec" id="pinall">PIN未登録の全員の受付を始める</button></div>' + admin.employees.map(function (e) {
     var miss = e.target && !e.hired;
     return '<div class="item"><b>' + esc(e.no + ' ' + e.name) + '</b>　<span class="muted">' + esc(e.dept) + ' ' + esc(e.type) + (e.target ? '' : '・対象外') + '</span>' +
       (miss ? '<div class="warn">入社日を入力してください</div>' : '') + (e.note ? '<div class="muted">' + esc(e.note) + '</div>' : '') +
-      '<div class="row"><button class="small sec" data-edit="' + esc(e.no) + '">編集</button><button class="small sec" data-pin="' + esc(e.no) + '">仮PINを発行</button>' + '<button class="small sec" data-del="' + esc(e.no) + '">削除</button>' + '<span class="muted">' + (e.hasPin ? 'PIN発行済' : 'PIN未発行') + '</span></div></div>';
+      '<div class="row"><button class="small sec" data-edit="' + esc(e.no) + '">編集</button><button class="small sec" data-pin="' + esc(e.no) + '">' + (e.hasPin ? 'PINを決め直させる' : 'PIN登録を受け付ける') + '</button>' + '<button class="small sec" data-del="' + esc(e.no) + '">削除</button>' + '<span class="muted">' + (e.hasPin ? 'PIN登録済み' : e.pinOpen ? 'PIN受付中（' + e.pinUntil + 'まで）' : 'PIN未登録') + '</span></div></div>';
   }).join('') + '</div>';
   el.querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { editEmp(el, b.dataset.edit); }; });
+  $('pinall').onclick = function () {
+    if (!confirm('PINをまだ決めていない全員が、' + PIN_DAYS + '日以内に自分でPINを決められるようにしますか？')) return;
+    call('allowPinSetup', [token, '*'], function (r) { reload(r.count + '人のPIN登録を受け付けました（' + r.until + 'まで）。'); });
+  };
   el.querySelectorAll('[data-del]').forEach(function (b) {
     b.onclick = function () {
       var e = admin.employees.filter(function (x) { return x.no === b.dataset.del; })[0];
@@ -452,8 +468,9 @@ function tabEmp(el) {
   });
   el.querySelectorAll('[data-pin]').forEach(function (b) {
     b.onclick = function () {
-      if (!confirm('仮PINを発行しますか？（以前のPINは使えなくなります）')) return;
-      call('issuePin', [token, b.dataset.pin], function (r) { alert(r.name + ' さんの仮PIN：' + r.pin + '\nこの画面を閉じると再表示できません。本人にだけ伝えてください。'); reload(); });
+      var e = admin.employees.filter(function (x) { return x.no === b.dataset.pin; })[0];
+      if (!confirm(e.name + ' さんがPINを決められるようにしますか？' + (e.hasPin ? '（今のPINは使えなくなります）' : '') + '\n' + PIN_DAYS + '日以内に本人がトップで名前を選ぶと、PINの登録画面が出ます。')) return;
+      call('allowPinSetup', [token, e.no], function (r) { reload(e.name + ' さんのPIN登録を受け付けました（' + r.until + 'まで）。'); });
     };
   });
 }
