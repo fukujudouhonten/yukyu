@@ -1,0 +1,480 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>有給休暇</title>
+<style>
+:root{--ink:#2b2622;--sub:#6f655c;--line:#ddd3c6;--bg:#f7f3ec;--card:#fff;--main:#6b2d3c;--warn:#a85b00;--ok:#2f6b4f}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 -apple-system,"Hiragino Sans","Noto Sans JP",Meiryo,sans-serif}
+header{background:var(--main);color:#fff;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+header b{font-size:17px}
+main{max-width:720px;margin:0 auto;padding:12px}
+#rulesbox{padding-top:0}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+h2{font-size:16px;margin:0 0 8px}
+h2 label{font-size:inherit;color:inherit;margin:0}
+label{display:block;font-size:13px;color:var(--sub);margin:8px 0 2px}
+input,select,textarea{width:100%;font:inherit;padding:9px;border:1px solid var(--line);border-radius:7px;background:#fff;color:var(--ink)}
+input[type=checkbox]{width:auto;margin-right:6px}
+button{font:inherit;padding:9px 14px;border-radius:7px;border:1px solid var(--main);background:var(--main);color:#fff;cursor:pointer}
+button.sec{background:#fff;color:var(--main)}
+button.small{padding:5px 10px;font-size:13px}
+button:disabled{opacity:.5}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row>.grow{flex:1;min-width:130px}
+.stats{display:flex;gap:8px}
+.stat{flex:1;text-align:center;border:1px solid var(--line);border-radius:8px;padding:8px}
+.stat span{display:block;font-size:12px;color:var(--sub)}
+.stat b{font-size:26px}
+.muted{color:var(--sub);font-size:13px}
+.warn{color:var(--warn);font-size:14px;font-weight:600}
+.tag{display:inline-block;font-size:12px;padding:1px 8px;border-radius:99px;border:1px solid currentColor;color:var(--sub)}
+.tag.ok{color:var(--ok)}.tag.wait{color:var(--warn)}
+.item{border-top:1px solid var(--line);padding:10px 0}
+nav{display:flex;gap:6px;margin-bottom:12px;overflow-x:auto}
+nav button{flex:none;background:#fff;color:var(--main)}
+nav button.on{background:var(--main);color:#fff}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{border-bottom:1px solid var(--line);padding:6px;text-align:left;white-space:nowrap}
+#msg{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;max-width:92%;display:none;z-index:9}
+details summary{cursor:pointer;color:var(--main)}
+h3{font-size:13px;color:var(--sub);margin:14px 0 6px}
+button.wide{width:100%}
+.rule{border-top:1px solid var(--line);padding:8px 0}
+.rule p{margin:2px 0;white-space:pre-line}
+tr.pick{cursor:pointer}
+td:first-child{position:sticky;left:0;background:#fff}
+td.wrap{white-space:normal;min-width:220px;font-size:13px}
+tr.flag td{background:#fff6e8}tr.flag td:first-child{background:#fff6e8}
+th.sort{cursor:pointer;color:var(--main)}
+@media print{header,nav,button,#rulesbox,#msg,.noprint{display:none!important}td:first-child{position:static}main{max-width:none}}
+td button.link{background:none;border:0;color:var(--main);padding:0;text-decoration:underline}
+</style>
+</head>
+<body>
+<header><b id="title">有給休暇</b><div id="hbtns" class="row"></div></header>
+<main id="app"></main>
+<main id="rulesbox" aria-label="有給休暇のルール"></main>
+<div id="msg" role="status"></div>
+<script>
+/* ▼ Apps Script のウェブアプリURL（…/exec）をここに貼る */
+var API_URL = 'https://script.google.com/macros/s/AKfycbwonOI44ZXCkIeyzfzSQBXrP4X2ZDiq6Bfkr424vUAXsxkbym9hUnReT2ViiddpXRzu/exec';
+</script>
+<script>
+var token = '', me = null, page = null, admin = null, tab = 'status', sortKey = '', sortDir = 1, deptFilter = '', attYm = '';
+var $ = function (id) { return document.getElementById(id); };
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function toast(t) { var m = $('msg'); m.textContent = t; m.style.display = 'block'; clearTimeout(m._t); m._t = setTimeout(function () { m.style.display = 'none'; }, 6000); }
+function savedKey(v) {
+  try { if (v === undefined) return localStorage.getItem('yukyuKey') || ''; localStorage.setItem('yukyuKey', v); } catch (e) {}
+  if (v !== undefined) savedKey.mem = v;
+  return savedKey.mem || '';
+}
+function call(fn, args, done) {
+  var btns = document.querySelectorAll('button'); btns.forEach(function (b) { b.disabled = true; });
+  var free = function () { btns.forEach(function (b) { b.disabled = false; }); };
+  var fail = function (m) {
+    free();
+    m = String(m).replace(/^Error:\s*/, '');
+    if (m.indexOf('KEY:') === 0) { token = ''; showKey(); m = m.slice(4); }
+    else if (m.indexOf('SESSION:') === 0) { token = ''; showTop(); m = m.slice(8); }
+    toast(m);
+  };
+  // 本文を文字列で送る（ヘッダーを付けないことで、GASへの事前確認リクエストを避ける）
+  fetch(API_URL, { method: 'POST', body: JSON.stringify({ fn: fn, args: args, key: savedKey.mem || savedKey() }) })
+    .then(function (r) { return r.json(); })
+    .then(function (r) { if (r.err !== undefined) return fail(r.err); free(); done(r.ok); },
+      function () { fail('通信できませんでした。電波とURLの設定を確認してください。'); });
+}
+function showKey() {
+  $('hbtns').innerHTML = ''; $('rulesbox').innerHTML = '';
+  $('app').innerHTML = '<form class="card" id="kf"><h2><label for="key">社内の合言葉</label></h2><p class="muted">この端末では最初の1回だけ入力します。</p><input id="key" type="password" required><p><button>次へ</button></p></form>';
+  $('kf').onsubmit = function (ev) { ev.preventDefault(); savedKey.mem = $('key').value.trim(); savedKey(savedKey.mem); showTop(); };
+}
+function md(d) { if (!d) return ''; var p = d.split('-'); var w = '日月火水木金土'[new Date(+p[0], p[1] - 1, +p[2]).getDay()]; return p[0] + '/' + +p[1] + '/' + +p[2] + '(' + w + ')'; }
+function tag(s) { return '<span class="tag ' + (s === '確定' ? 'ok' : (s === '相談中' || s === '変更の相談') ? 'wait' : '') + '">' + esc(s) + '</span>'; }
+
+/* ---- トップ ---- */
+function showTop() {
+  $('hbtns').innerHTML = ''; $('app').innerHTML = '<div class="card">読み込み中…</div>';
+  call('getTop', [], function (t) {
+    $('title').textContent = t.company + '　有給休暇';
+    var depts = [];
+    t.staff.forEach(function (p) { if (depts.indexOf(p.dept) < 0) depts.push(p.dept); });
+    $('app').innerHTML = '<div class="card"><h2><label for="who">自分の名前を選んでください</label></h2><select id="who"><option value="">ここを押して選ぶ</option>' + depts.map(function (d) {
+        return '<optgroup label="' + esc(d || 'その他') + '">' + t.staff.filter(function (p) { return p.dept === d; }).map(function (p) { return '<option value="' + esc(p.no) + '">' + esc(p.name) + '</option>'; }).join('') + '</optgroup>';
+      }).join('') + '</select></div>' +
+      '<form class="card" id="al"><h2><label for="apw">管理者の方</label></h2><div class="row"><div class="grow"><input id="apw" type="password" autocomplete="current-password" placeholder="管理者パスワード" required></div><button>管理画面へ</button></div></form>';
+    $('who').onchange = function () { if (this.value) showLogin({ no: this.value, name: this.options[this.selectedIndex].text }); };
+    $('al').onsubmit = function (ev) { ev.preventDefault(); call('adminLogin', [$('apw').value], function (r) { token = r.token; tab = 'status'; loadAdmin(); }); };
+    renderRules(t);
+    window.scrollTo(0, 0);
+  });
+}
+function showLogin(person) {
+  $('app').innerHTML = '<form class="card" id="lf"><h2>' + esc(person.name) + ' さん</h2>' +
+    '<label for="pin">PIN</label><input id="pin" type="password" autocomplete="current-password" required>' +
+    '<p class="row"><button>ログイン</button><button type="button" class="sec" id="back">名前を選び直す</button></p><p class="muted">PINを忘れた・まだ持っていないときは会社に発行を頼んでください。</p></form>';
+  $('back').onclick = showTop;
+  $('lf').onsubmit = function (ev) { ev.preventDefault(); call('login', [person.no, $('pin').value], function (r) { token = r.token; load(); }); };
+  $('pin').focus();
+}
+/* ルールは全画面の下に常に表示する */
+function renderRules(t) {
+  var groups = [];
+  t.rules.forEach(function (r) { if (groups.indexOf(r.group) < 0) groups.push(r.group); });
+  var years = ['6か月', '1年6か月', '2年6か月', '3年6か月', '4年6か月', '5年6か月', '6年6か月以上'];
+  var table = '<div class="scroll"><table><tr><th>週の所定日数</th>' + years.map(function (y) { return '<th>' + y + '</th>'; }).join('') + '</tr>' +
+    [['5日以上・週30時間以上', t.full], ['4日', t.part[4]], ['3日', t.part[3]], ['2日', t.part[2]], ['1日', t.part[1]]].map(function (x) {
+      return '<tr><td>' + x[0] + '</td>' + x[1].map(function (n) { return '<td>' + n + '日</td>'; }).join('') + '</tr>';
+    }).join('') + '</table></div>';
+  $('rulesbox').innerHTML = groups.map(function (g, i) {
+    return '<div class="card"><h2>' + esc(g) + '</h2>' + t.rules.filter(function (r) { return r.group === g; }).map(function (r) {
+      return '<div class="rule"><b>' + esc(r.title) + '</b><p>' + esc(r.body) + '</p></div>';
+    }).join('') + (i === 0 ? '<h3>付与日数</h3>' + table : '') + '</div>';
+  }).join('');
+}
+function logoutButton() { $('lo').onclick = function () { call('logout', [token], function () { token = ''; showTop(); }); }; }
+function load() {
+  call('getMyPage', [token], function (p) {
+    page = p; me = p.me; $('title').textContent = p.company + '　有給休暇';
+    $('hbtns').innerHTML = '<button class="small sec" id="pc">PIN変更</button><button class="small sec" id="lo">ログアウト</button>';
+    $('pc').onclick = showPin;
+    logoutButton();
+    if (me.mustChange) return showPin();
+    renderMy();
+  });
+}
+function loadAdmin() {
+  call('getAdminData', [token], function (d) {
+    admin = d;
+    $('hbtns').innerHTML = '<button class="small sec" id="apc">パスワード変更</button><button class="small sec" id="lo">ログアウト</button>';
+    $('apc').onclick = showAdminPassword;
+    logoutButton();
+    renderAdmin();
+    window.scrollTo(0, 0);
+  });
+}
+function showPin() {
+  passwordForm('PINの変更', 'PIN', '数字6桁', me.mustChange ? '仮のPINです。自分だけのPINに変えてください。' : '', me.mustChange ? null : load, 'changePin');
+}
+function showAdminPassword() {
+  passwordForm('管理者パスワードの変更', 'パスワード', '8文字以上', '', loadAdmin, 'changeAdminPassword');
+}
+function passwordForm(title, word, hint, warn, back, fn) {
+  $('app').innerHTML = '<form class="card" id="pf"><h2>' + title + '</h2>' + (warn ? '<p class="warn">' + warn + '</p>' : '') +
+    '<label>現在の' + word + '</label><input id="p0" type="password" required><label>新しい' + word + '（' + hint + '）</label><input id="p1" type="password" required>' +
+    '<label>もう一度</label><input id="p2" type="password" required><p class="row"><button>変更する</button>' + (back ? '<button type="button" class="sec" id="back">戻る</button>' : '') + '</p></form>';
+  if (back) $('back').onclick = back;
+  window.scrollTo(0, 0);
+  $('pf').onsubmit = function (ev) {
+    ev.preventDefault();
+    if ($('p1').value !== $('p2').value) return toast('新しい' + word + 'が一致しません。');
+    call(fn, [token, $('p0').value, $('p1').value], function () { token = ''; showTop(); toast('変更しました。新しい' + word + 'でログインしてください。'); });
+  };
+}
+
+/* ---- 従業員 ---- */
+function renderMy() {
+  var s = page.summary, h = '<div class="card"><h2>' + esc(me.name) + ' さん</h2>';
+  if (!me.target) { $('app').innerHTML = h + '<p>有給の対象外に設定されています。</p></div>'; return; }
+  h += '<div class="stats"><div class="stat"><span>残日数</span><b>' + s.remain + '</b></div><div class="stat"><span>相談中</span><b>' + s.pending + '</b></div><div class="stat"><span>申請できる</span><b>' + s.available + '</b></div></div>';
+  if (s.nextExpire) h += '<p class="muted">' + s.nextExpire.days + '日分が ' + md(s.nextExpire.date) + ' に消えます。</p>';
+  if (s.next) h += '<p class="muted">次の付与予定：' + md(s.next.date) + (s.next.days === null ? '' : '　' + s.next.days + '日（出勤状況などの条件あり）') + '</p>';
+  if (s.duty && s.duty.lack > 0) h += '<p class="warn">' + md(s.duty.to) + ' までに、あと' + s.duty.lack + '日の取得が必要です。</p>';
+  if (s.grants.length) h += '<details><summary>付与の内訳</summary><div class="scroll"><table><tr><th>付与日</th><th>日数</th><th>残り</th><th>期限</th></tr>' +
+    s.grants.map(function (g) { return '<tr><td>' + md(g.date) + '</td><td>' + g.days + '</td><td>' + (g.expire <= page.today ? '失効' : g.left) + '</td><td>' + md(g.expire) + 'の前日</td></tr>'; }).join('') + '</table></div></details>';
+  h += '</div><form class="card" id="rf"><h2>有給の相談・申請</h2>' +
+    '<p><b>有給は1日単位です。あなたの1日分は' + me.hours + '時間です。</b></p><p class="muted">その日の勤務予定の時間が違うときは、確定のときに会社が直します。申請しただけでは確定しません。会社と相談し、仕事の段取りと交代を確認してから確定します。' + (page.conf.notice ? 'できるだけ' + page.conf.notice + '日前までに出してください。' : '') + '</p>' +
+    '<div class="row"><div class="grow"><label>いつから</label><input type="date" id="from" min="' + page.today + '" required></div><div class="grow"><label>いつまで（1日なら空欄）</label><input type="date" id="to" min="' + page.today + '"></div></div>' +
+    (page.conf.half ? '<label>区分</label><select id="kind"><option>全日</option><option>午前半休</option><option>午後半休</option></select>' : '') +
+    '<label>仕事の状況・引継ぎ（必須）</label><textarea id="work" rows="3" maxlength="500" required placeholder="例：午後の包装は前日に済ませます／特になし"></textarea>' +
+    '<label>交代について相談した人（任意・いなくても申請できます）</label><input id="talked" maxlength="100">' +
+    '<p class="muted">理由を書く必要はありません。</p><button>申請する</button></form>';
+  h += '<div class="card"><h2>申請と取得の記録</h2>' + (page.requests.length ? '' : '<p class="muted">まだありません。</p>');
+  page.requests.forEach(function (r) {
+    h += '<div class="item"><div class="row">' + tag(r.status) + '<b>' + md(r.date) + '</b><span>' + esc(r.kind) + (r.hours ? '（' + r.hours + '時間）' : '') + '</span></div>';
+    if (r.comment) h += '<div class="muted">会社から：' + esc(r.comment) + '</div>';
+    if (r.status === '変更の相談' || r.status === '時季変更') h += '<div class="warn">事情：' + esc(r.impact) + '<br>別の候補日：' + esc(r.alt) + '</div>';
+    if (r.status === '相談中' || r.status === '変更の相談') {
+      h += '<p class="row">' + (r.status === '変更の相談' ? '<button class="small" data-act="keep" data-id="' + esc(r.id) + '">希望日のまま相談したい</button>' : '') +
+        '<button class="small sec" data-act="withdraw" data-id="' + esc(r.id) + '">取り下げる</button></p>';
+    }
+    h += '</div>';
+  });
+  $('app').innerHTML = h + '</div>';
+  $('rf').onsubmit = function (ev) {
+    ev.preventDefault();
+    var f = { from: $('from').value, to: $('to').value, kind: $('kind') ? $('kind').value : '全日', work: $('work').value, talked: $('talked').value };
+    call('submitRequest', [token, f], function (r) { load(); toast(r.count + '日分を申請しました。会社と相談してください。'); });
+  };
+  document.querySelectorAll('[data-act]').forEach(function (b) {
+    b.onclick = function () {
+      var c = '';
+      if (b.dataset.act === 'keep') { c = prompt('希望日のままにしたい事情があれば入力してください（任意）'); if (c === null) return; }
+      else if (!confirm('この申請を取り下げますか？')) return;
+      call('respondRequest', [token, b.dataset.id, b.dataset.act, c], load);
+    };
+  });
+}
+
+/* ---- 管理者 ---- */
+function renderAdmin() {
+  var due = admin.employees.reduce(function (n, e) { return n + e.due.length; }, 0);
+  var tabs = [['status', '一覧表'], ['att', '月次実績'], ['open', '相談待ち ' + admin.open.length], ['plan', '休みの予定'], ['grant', '付与 ' + due], ['past', '実績・指定'], ['emp', '従業員']];
+  $('app').innerHTML = '<nav>' + tabs.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</nav><div id="body"></div>';
+  document.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; renderAdmin(); }; });
+  ({ status: tabStatus, att: tabAtt, open: tabOpen, plan: tabPlan, grant: tabGrant, past: tabPast, emp: tabEmp })[tab]($('body'));
+}
+function reload(msg) { call('getAdminData', [token], function (d) { admin = d; renderAdmin(); if (msg) toast(msg); }); }
+function empOptions() { return '<option value="">選んでください</option>' + admin.employees.map(function (e) { return '<option value="' + esc(e.no) + '">' + esc(e.no + ' ' + e.name) + '</option>'; }).join(''); }
+function fmtMd(d) { if (!d) return ''; var p = d.split('-'); return +p[1] + '/' + +p[2] + (p[0] === admin.today.slice(0, 4) ? '' : '(' + p[0].slice(2) + ')'); }
+function tabStatus(el) {
+  var byNo = {}; admin.employees.forEach(function (e) { byNo[e.no] = e; });
+  var list = admin.overview.slice();
+  var depts = []; list.forEach(function (o) { if (depts.indexOf(o.dept) < 0) depts.push(o.dept); });
+  if (deptFilter) list = list.filter(function (o) { return o.dept === deptFilter; });
+  if (sortKey) list.sort(function (a, b) {
+    var x = a[sortKey], y = b[sortKey];
+    if (x === '' || x === undefined) return 1; if (y === '' || y === undefined) return -1;
+    return (x < y ? -1 : x > y ? 1 : 0) * sortDir;
+  });
+  var due = 0, designate = 0, flagged = 0;
+  admin.employees.forEach(function (e) { if (e.target) { due += e.due.length; if (e.summary.duty && e.summary.duty.designate) designate++; } });
+  list.forEach(function (o) { if (o.basisFlag) flagged++; });
+  var box = function (label, n, go) { return '<button class="stat sec" data-go="' + go + '"><span>' + label + '</span><b>' + n + '</b></button>'; };
+  var cols = [['name', '氏名'], ['dept', '部門'], ['lastGrant', '直近の付与日'], ['granted', '付与'], ['taken', '取得'], ['planned', '予定'], ['remain', '残'], ['pending', '相談中'], ['duty', '年5日'], ['expire', '失効日'],
+    ['nextDate', '次回の付与'], ['nextDays', '見込日数'], ['weekHours', '週h'], ['dayHours', '日h'], ['basis', '見込みの根拠']];
+  var head = cols.map(function (c) { return '<th class="sort" data-sort="' + c[0] + '">' + c[1] + (sortKey === c[0] ? (sortDir > 0 ? '▲' : '▼') : '') + '</th>'; }).join('');
+  var body = list.map(function (o) {
+    var e = byNo[o.no], s = e && e.summary;
+    return '<tr class="' + (o.basisFlag || (s && s.duty && s.duty.designate) ? 'flag' : '') + '"><td><button class="link" data-who="' + esc(o.no) + '">' + esc(o.name) + '</button></td><td>' + esc(o.dept) + '</td><td>' + fmtMd(o.lastGrant) + '</td><td>' + esc(o.granted) + '</td><td>' + o.taken + '</td><td>' + o.planned + '</td><td>' +
+      (o.remain === '' ? '<span class="muted">未登録</span>' : '<b>' + o.remain + '</b>') + (s && s.short ? ' <span class="warn">不足' + s.short + '</span>' : '') + '</td><td>' + o.pending + '</td><td>' +
+      (o.duty ? (o.duty === '達成' ? '達成' : '<span class="warn">' + esc(o.duty) + '</span>') : '—') + '</td><td>' + fmtMd(o.expire) + '</td><td>' + fmtMd(o.nextDate) + '</td><td><b>' + esc(o.nextDays) + '</b></td><td>' + esc(o.weekHours) + '</td><td>' + esc(o.dayHours) + '</td><td class="wrap">' + esc(o.basis) + '</td></tr>';
+  }).join('');
+  el.innerHTML = '<div class="card"><div class="stats">' + box('相談待ち', admin.open.length, 'open') + box('今後の休み', admin.upcoming.length, 'plan') + box('未登録の付与', due, 'grant') + box('会社指定が必要', designate, 'past') + '</div></div>' +
+    '<div class="card"><h2>有給休暇 一覧表（' + md(admin.today) + '）</h2><div class="row noprint"><select id="df" class="grow"><option value="">全部門</option>' + depts.map(function (d) { return '<option' + (d === deptFilter ? ' selected' : '') + '>' + esc(d) + '</option>'; }).join('') + '</select>' +
+    '<button class="small sec" id="prt">印刷</button><button class="small sec" id="xls">スプレッドシートに出力</button></div>' +
+    '<p class="muted">見出しを押すと並べ替え。氏名を押すと付与・取得の内訳。見込日数は毎月の実績から自動で計算（月次実績を入力）。' + (flagged ? '<span class="warn">黄色の行は確認が必要です（' + flagged + '人）。</span>' : '') + '</p>' +
+    '<div class="scroll"><table><tr>' + head + '</tr>' + body + '</table></div>' +
+    '<p class="muted">取得＝直近の付与日から今日まで／予定＝今後の確定分／週h・日h＝実績の平均労働時間（日hは有給1日分の時間を決める参考）</p></div><div id="detail"></div>';
+  el.querySelectorAll('[data-go]').forEach(function (b) { b.onclick = function () { tab = b.dataset.go; renderAdmin(); }; });
+  el.querySelectorAll('[data-sort]').forEach(function (b) { b.onclick = function () { sortDir = sortKey === b.dataset.sort ? -sortDir : 1; sortKey = b.dataset.sort; renderAdmin(); }; });
+  $('df').onchange = function () { deptFilter = this.value; renderAdmin(); };
+  $('prt').onclick = function () { window.print(); };
+  $('xls').onclick = function () { call('exportOverview', [token], function () { toast('スプレッドシートの「一覧表」シートに出力しました。'); }); };
+  el.querySelectorAll('[data-who]').forEach(function (b) {
+    b.onclick = function () {
+      var e = byNo[b.dataset.who], r = e.record, s = e.summary;
+      var att = admin.att.filter(function (a) { return a.no === e.no; }).sort(function (a, b) { return a.ym < b.ym ? 1 : -1; });
+      $('detail').innerHTML = '<div class="card"><h2>' + esc(e.name) + '</h2><div class="muted">入社日 ' + (md(e.hired) || '未入力') + '　次の付与 ' + (s.next ? md(s.next.date) : '—') +
+        (s.duty ? '<br>年5日の期限 ' + md(s.duty.to) : '') + '</div>' +
+        (s.grants.length ? '<h3>付与</h3><div class="scroll"><table><tr><th>付与日</th><th>日数</th><th>残り</th></tr>' + s.grants.map(function (g) {
+          return '<tr><td>' + md(g.date) + '</td><td>' + g.days + '</td><td>' + (g.expire <= admin.today ? '失効' : g.left) + '</td></tr>'; }).join('') + '</table></div>' : '') +
+        '<h3>取得した日（確定分）</h3>' + (r.history.length ? r.history.map(function (h) {
+          return '<div class="item">' + md(h.date) + '　' + esc(h.kind) + (h.pre ? '　' + h.days + '日' : '') + (h.hours ? '（' + h.hours + '時間）' : '') + (h.sub ? '<span class="muted">　交代：' + esc(h.sub) + '</span>' : '') + '</div>'; }).join('') : '<p class="muted">記録はありません。</p>') +
+        '<h3>月次実績（直近）</h3>' + (att.length ? '<div class="scroll"><table><tr><th>年月度</th><th>出勤日数</th><th>労働時間</th></tr>' + att.slice(0, 14).map(function (a) {
+          return '<tr><td>' + a.ym.replace('-', '年') + '月度</td><td>' + a.days + '</td><td>' + a.hours + '</td></tr>'; }).join('') + '</table></div>' : '<p class="muted">実績の入力がありません。「月次実績」で入力してください。</p>') + '</div>';
+      $('detail').scrollIntoView({ behavior: 'smooth' });
+    };
+  });
+}
+function csvLine(s) {
+  var out = [], cur = '', q = false;
+  for (var i = 0; i < s.length; i++) {
+    var c = s[i];
+    if (q) { if (c === '"' && s[i + 1] === '"') { cur += '"'; i++; } else if (c === '"') q = false; else cur += c; }
+    else if (c === '"') q = true; else if (c === ',') { out.push(cur); cur = ''; } else cur += c;
+  }
+  out.push(cur); return out;
+}
+/* 日別の集計CSV → [{no, ym, days, hours}]（賃金締切25日。26日以降は翌月度） */
+function parseTimeCsv(text) {
+  var lines = text.split(/\r?\n/).filter(String); if (!lines.length) return [];
+  var h = csvLine(lines[0]), ix = function (n) { return h.indexOf(n); };
+  var iNo = ix('社員番号'), iY = ix('年'), iM = ix('月'), iD = ix('日'), iW = ix('実労働');
+  if (iNo < 0 || iY < 0 || iM < 0 || iD < 0 || iW < 0) return [];
+  var agg = {};
+  lines.slice(1).forEach(function (l) {
+    var c = csvLine(l), y = +c[iY], m = +c[iM], d = +c[iD];
+    if (!c[iNo] || !y || !m || !d) return;
+    if (d >= 26) { m++; if (m === 13) { m = 1; y++; } }
+    var w = c[iW] || '0'; w = w.indexOf(':') >= 0 ? +w.split(':')[0] + +w.split(':')[1] / 60 : +w;
+    var k = c[iNo].trim() + '|' + y + '-' + ('0' + m).slice(-2), a = agg[k] = agg[k] || { no: c[iNo].trim(), ym: y + '-' + ('0' + m).slice(-2), days: 0, hours: 0 };
+    if (w > 0) { a.days++; a.hours += w; }
+  });
+  return Object.keys(agg).map(function (k) { agg[k].hours = Math.round(agg[k].hours * 100) / 100; return agg[k]; });
+}
+function ymLabel(ym) { var p = ym.split('-'), m = +p[1], pm = m === 1 ? 12 : m - 1; return p[0] + '年' + m + '月度（' + pm + '/26〜' + m + '/25）'; }
+function tabAtt(el) {
+  var months = [], p = admin.currentYm.split('-').map(Number);
+  for (var i = 0; i < 24; i++) { months.push(p[0] + '-' + ('0' + p[1]).slice(-2)); p[1]--; if (p[1] === 0) { p[1] = 12; p[0]--; } }
+  if (!attYm || months.indexOf(attYm) < 0) attYm = admin.currentYm;
+  var list = admin.employees.filter(function (e) { return e.target; });
+  var cur = {}; admin.att.forEach(function (a) { if (a.ym === attYm) cur[a.no] = a; });
+  var done = list.filter(function (e) { return cur[e.no]; }).length;
+  el.innerHTML = '<form class="card" id="af2"><h2>月次実績（出勤日数・労働時間）</h2><p class="muted">毎月の締め後に、タイムレコーダーの集計表から出勤日数と労働時間を入力します。この実績から、付与日数が自動で決まります。<br>日数が出るのは1日でも働いた日の数です（有給の日は含めません）。</p>' +
+    '<label>月</label><select id="aym">' + months.map(function (m) { return '<option value="' + m + '"' + (m === attYm ? ' selected' : '') + '>' + ymLabel(m) + '</option>'; }).join('') + '</select>' +
+    '<p class="' + (done === list.length ? 'muted' : 'warn') + '">入力済み ' + done + ' / ' + list.length + '人</p>' +
+    '<div class="scroll"><table><tr><th>氏名</th><th>出勤日数</th><th>労働時間</th></tr>' + list.map(function (e) {
+      var c = cur[e.no] || { days: '', hours: '' };
+      return '<tr><td>' + esc(e.name) + '</td><td><input type="number" min="0" max="31" step="1" data-no="' + esc(e.no) + '" data-k="days" value="' + esc(c.days) + '" style="width:80px"></td>' +
+        '<td><input type="number" min="0" max="300" step="0.01" data-no="' + esc(e.no) + '" data-k="hours" value="' + esc(c.hours) + '" style="width:100px"></td></tr>';
+    }).join('') + '</table></div>' +
+    '<p class="row"><button>保存</button></p>' +
+    '<details><summary>勤怠ソフトのCSVから取り込む（複数の月をまとめて）</summary><p class="muted">フリーウェイタイムレコーダーの日別集計CSVを選びます。人ごと・締め月ごとに出勤日数と労働時間を集計して保存します（同じ月は上書き）。終わっていない月は取り込みません。</p><input type="file" id="csv" accept=".csv,text/csv"><p><button type="button" class="sec" id="csvgo">取り込む</button></p></details>' +
+    '<details><summary>まとめて貼り付ける</summary><p class="muted">1行に「番号（または氏名）　出勤日数　労働時間」。区切りはスペース・タブ・カンマ。表計算ソフトからの貼り付けも可。</p><textarea id="paste" rows="5" placeholder="5 18 110.01"></textarea><p><button type="button" class="sec" id="fill">表に反映（保存は別）</button></p></details></form>';
+  $('aym').onchange = function () { attYm = this.value; renderAdmin(); };
+  $('fill').onclick = function () {
+    var miss = [], n = 0;
+    $('paste').value.split(/\n/).forEach(function (line) {
+      var t = line.trim().split(/[\s,，、\t]+/).filter(String); if (t.length < 3) { if (t.length) miss.push(line); return; }
+      var h = t.pop(), d = t.pop(), key = t.join('').replace(/[\s　]/g, '');
+      var e = list.filter(function (x) { return x.no === key || x.name.replace(/[\s　]/g, '') === key; })[0];
+      if (!e || isNaN(d) || isNaN(h)) { miss.push(line); return; }
+      el.querySelector('[data-no="' + e.no + '"][data-k=days]').value = d; el.querySelector('[data-no="' + e.no + '"][data-k=hours]').value = h; n++;
+    });
+    toast(n + '人分を反映しました。' + (miss.length ? '読み取れない行：' + miss.slice(0, 3).join(' / ') : '保存を押してください。'));
+  };
+  $('csvgo').onclick = function () {
+    var f = $('csv').files[0]; if (!f) return toast('ファイルを選んでください。');
+    var r = new FileReader();
+    r.onload = function () {
+      var text; try { text = new TextDecoder('utf-8', { fatal: true }).decode(r.result); } catch (e) { text = new TextDecoder('shift_jis').decode(r.result); }
+      var list = parseTimeCsv(text.replace(/^\uFEFF/, ''));
+      if (!list.length) return toast('読み取れる行がありません。日別の集計CSV（社員番号・年・月・日・実労働の列）を選んでください。');
+      call('saveAttendanceBulk', [token, list], function (res) {
+        reload(res.count + '件（人×月）を保存しました。' + (res.skipped.length ? '従業員にない番号：' + res.skipped.join('、') : ''));
+      });
+    };
+    r.readAsArrayBuffer(f);
+  };
+  $('af2').onsubmit = function (ev) {
+    ev.preventDefault();
+    var rows = {};
+    el.querySelectorAll('[data-no]').forEach(function (i) { rows[i.dataset.no] = rows[i.dataset.no] || { no: i.dataset.no }; rows[i.dataset.no][i.dataset.k] = i.value; });
+    call('saveAttendance', [token, attYm, Object.keys(rows).map(function (k) { return rows[k]; })], function (r) { reload(r.count + '人分を保存しました。'); });
+  };
+}
+function tabOpen(el) {
+  if (!admin.open.length) { el.innerHTML = '<div class="card">相談待ちの申請はありません。</div>'; return; }
+  el.innerHTML = admin.open.map(function (r) {
+    var away = r.others.map(function (o) { return esc(o.name) + '（' + esc(o.dept || '部門未設定') + '・' + esc(o.status) + '）'; }).join('、');
+    var busy = r.others.map(function (o) { return o.no; });
+    var subs = admin.employees.filter(function (e) { return e.no !== r.no && e.target && busy.indexOf(e.no) < 0; })
+      .sort(function (a, b) { return (b.dept === r.dept) - (a.dept === r.dept); }).map(function (e) { return '<option value="' + esc(e.name) + '">' + esc(e.dept) + '</option>'; }).join('');
+    var k = esc(r.id);
+    return '<div class="card" data-card="' + k + '"><div class="row">' + tag(r.status) + (r.late ? '<span class="tag wait">期限後</span>' : '') + (r.date < admin.today ? '<span class="warn">取得日を過ぎています</span>' : '') + '</div>' +
+      '<h2>' + md(r.date) + '　' + esc(r.name) + '（' + esc(r.dept) + '）' + esc(r.kind) + '</h2>' +
+      '<div>仕事の状況：' + esc(r.work) + '</div><div class="muted">相談した相手：' + esc(r.talked || 'なし') + '</div>' +
+      (r.reply ? '<div class="warn">本人から：' + esc(r.reply) + '</div>' : '') +
+      '<div class="' + (r.others.length ? 'warn' : 'muted') + '">同じ日の他の休み：' + (away || 'なし') + '<br>' + esc(r.dept) + 'の在籍 ' + r.deptSize + '人</div>' +
+      '<label>有給の時間（その日の勤務予定。賃金計算に使います。日数は' + r.days + '日）</label><input type="number" data-f="hours" min="0.25" max="8" step="0.25" value="' + r.hours + '">' +
+      '<label>本人と相談した日</label><input type="date" data-f="consultDate" max="' + admin.today + '" value="' + esc(r.consultDate) + '">' +
+      '<label>業務状況の確認（受注・製造予定・催事・支障の有無）</label><textarea data-f="impact" rows="2">' + esc(r.impact) + '</textarea>' +
+      '<label>交代要員（不要なら「交代不要」）</label><input data-f="sub" list="s' + k + '"><datalist id="s' + k + '"><option value="交代不要"></option>' + subs + '</datalist>' +
+      '<label>本人への連絡事項（任意）</label><input data-f="comment">' +
+      '<p><button data-do="confirm">相談のうえ確定する</button></p>' +
+      (r.date >= admin.today ? '<details><summary>この日では難しい場合</summary><p class="muted">日付の変更を求められるのは「事業の正常な運営を妨げる場合」だけです。人手が足りないというだけでなく、交代を探しても確保できなかったことが前提になります。</p>' +
+        '<label>別の候補日</label><input data-f="alt" placeholder="例：12/10 か 12/17"><label><input type="checkbox" data-f="tried">交代要員を探したが確保できなかった</label>' +
+        '<p class="row"><button class="sec" data-do="propose">本人に変更を相談する</button><button class="sec" data-do="change">時季変更を通知する</button></p></details>' : '') + '</div>';
+  }).join('');
+  el.querySelectorAll('[data-do]').forEach(function (b) {
+    b.onclick = function () {
+      var card = b.closest('[data-card]'), f = {};
+      card.querySelectorAll('[data-f]').forEach(function (i) { f[i.dataset.f] = i.type === 'checkbox' ? i.checked : i.value; });
+      if (b.dataset.do === 'change' && !confirm('時季変更権を行使します。よろしいですか？')) return;
+      call('decide', [token, card.dataset.card, b.dataset.do, f], function () { reload('登録しました。'); });
+    };
+  });
+}
+function tabPlan(el) {
+  var h = '<div class="card"><h2>確定している休み</h2>' + (admin.upcoming.length ? '' : '<p class="muted">予定はありません。</p>');
+  admin.upcoming.forEach(function (r) {
+    h += '<div class="item"><b>' + md(r.date) + '</b>　' + esc(r.name) + '（' + esc(r.dept) + '）' + esc(r.kind) + (r.hours ? ' ' + r.hours + '時間' : '') + '<div class="muted">交代：' + esc(r.sub || '—') + '</div><button class="small sec" data-cancel="' + esc(r.id) + '">取り消す</button></div>';
+  });
+  el.innerHTML = h + '</div>';
+  el.querySelectorAll('[data-cancel]').forEach(function (b) {
+    b.onclick = function () { var c = prompt('取消しの理由（本人の了承を得た内容）'); if (c) call('decide', [token, b.dataset.cancel, 'cancel', { comment: c }], function () { reload('取り消しました。'); }); };
+  });
+}
+function basisLine(b) {
+  if (!b) return '';
+  if (b.source === '実績') return '実績' + b.months + 'か月分 → 年' + b.yearDays + '日・週平均' + b.weekHours + 'h → ' + (b.full ? '通常の付与' : b.weekDays ? '週' + b.weekDays + '日相当' : '付与なし') + (b.short ? '（実績不足・目安）' : '') + (b.border ? '（境目：契約を確認）' : '');
+  if (b.source === '満額') return '勤怠の記録前のため満額（通常の付与表）';
+  if (b.source === '未入力') return '実績なし';
+  return (b.source === '固定' ? '固定：' : '実績なし・手入力の予備：') + '週' + (b.weekDays || '?') + '日';
+}
+function tabGrant(el) {
+  var list = [];
+  admin.employees.forEach(function (e) { e.due.forEach(function (d) { list.push({ e: e, d: d }); }); });
+  list.sort(function (a, b) { return a.d.date < b.d.date ? -1 : 1; });
+  var h = '<div class="card"><h2>未登録の法定付与</h2><p class="muted">出勤率8割以上と、基準日時点の週所定日数を確認して登録してください。</p>';
+  if (!list.length) h += '<p class="muted">ありません。</p>';
+  list.forEach(function (x, i) {
+    h += '<div class="item">' + esc(x.e.name) + '　<b>' + md(x.d.date) + '</b>（' + (x.d.index ? x.d.index + '年6か月' : '6か月') + '）' +
+      '<div class="muted">' + esc(basisLine(x.d.basis)) + '</div>' +
+      (x.d.days === null ? '<div class="warn">日数を出せません。「月次実績」を入力するか、「従業員」で週所定日数を入力してください。</div>' :
+        '<div class="row"><span><b>' + x.d.days + '日</b></span><button class="small" data-g="' + i + '">この内容で登録</button></div>') + '</div>';
+  });
+  h += '</div><form class="card" id="gf"><h2>手入力（導入時の残日数・会社独自の付与・訂正）</h2><label>従業員</label><select id="gno">' + empOptions() + '</select>' +
+    '<label>付与日</label><input type="date" id="gd" required><label>日数</label><input type="number" id="gn" min="0" max="40" step="0.5" required><label>メモ</label><input id="gm"><p><button>登録</button></p></form>';
+  el.innerHTML = h;
+  el.querySelectorAll('[data-g]').forEach(function (b) {
+    b.onclick = function () { var x = list[b.dataset.g]; call('addGrant', [token, x.e.no, x.d.date, x.d.days, '法定', ''], function () { reload('付与を登録しました。'); }); };
+  });
+  $('gf').onsubmit = function (ev) { ev.preventDefault(); call('addGrant', [token, $('gno').value, $('gd').value, $('gn').value, '調整', $('gm').value], function () { reload('登録しました。'); }); };
+}
+function tabPast(el) {
+  el.innerHTML = '<form class="card" id="af"><h2>取得実績・会社の時季指定</h2><p class="muted">導入前に取った有給や、欠勤を本人の希望で有給に振り替えた分を登録します。年5日に足りない人は、本人の意見を聞いて「会社の時季指定」にチェックし、先の日付を登録します。</p><label>従業員</label><select id="ano">' + empOptions() + '</select>' +
+    '<label><input type="checkbox" id="ads">会社の時季指定（メモに本人の意見を入力）</label><label>取得日</label><input type="date" id="ad" max="' + admin.today + '" required><label>区分</label><select id="ak"><option>全日</option><option>午前半休</option><option>午後半休</option></select><label>メモ</label><input id="am"><p><button>登録</button></p></form>';
+  $('ads').onchange = function () { if (this.checked) { $('ad').removeAttribute('max'); $('ad').min = admin.today; } else { $('ad').max = admin.today; $('ad').removeAttribute('min'); } };
+  $('af').onsubmit = function (ev) { ev.preventDefault(); call('addPastLeave', [token, $('ano').value, $('ad').value, $('ak').value, $('am').value, $('ads').checked], function () { reload('登録しました。'); }); };
+}
+function tabEmp(el) {
+  el.innerHTML = '<div class="card"><h2>従業員</h2><p class="muted">ここで追加・削除・退職日の入力をすると、トップの名前一覧にも反映されます。</p><button class="small" data-edit="">新しく追加</button>' + admin.employees.map(function (e) {
+    var miss = e.target && !e.hired;
+    return '<div class="item"><b>' + esc(e.no + ' ' + e.name) + '</b>　<span class="muted">' + esc(e.dept) + ' ' + esc(e.type) + (e.target ? '' : '・対象外') + '</span>' +
+      (miss ? '<div class="warn">入社日を入力してください</div>' : '') + (e.note ? '<div class="muted">' + esc(e.note) + '</div>' : '') +
+      '<div class="row"><button class="small sec" data-edit="' + esc(e.no) + '">編集</button><button class="small sec" data-pin="' + esc(e.no) + '">仮PINを発行</button>' + '<button class="small sec" data-del="' + esc(e.no) + '">削除</button>' + '<span class="muted">' + (e.hasPin ? 'PIN発行済' : 'PIN未発行') + '</span></div></div>';
+  }).join('') + '</div>';
+  el.querySelectorAll('[data-edit]').forEach(function (b) { b.onclick = function () { editEmp(el, b.dataset.edit); }; });
+  el.querySelectorAll('[data-del]').forEach(function (b) {
+    b.onclick = function () {
+      var e = admin.employees.filter(function (x) { return x.no === b.dataset.del; })[0];
+      if (!confirm(e.name + ' さんを削除しますか？（元に戻せません）')) return;
+      call('deleteEmployee', [token, e.no], function () { reload('削除しました。'); });
+    };
+  });
+  el.querySelectorAll('[data-pin]').forEach(function (b) {
+    b.onclick = function () {
+      if (!confirm('仮PINを発行しますか？（以前のPINは使えなくなります）')) return;
+      call('issuePin', [token, b.dataset.pin], function (r) { alert(r.name + ' さんの仮PIN：' + r.pin + '\nこの画面を閉じると再表示できません。本人にだけ伝えてください。'); reload(); });
+    };
+  });
+}
+function editEmp(el, no) {
+  var e = admin.employees.filter(function (x) { return x.no === no; })[0] || { no: admin.nextNo, target: true };
+  var depts = admin.employees.map(function (x) { return x.dept; }).filter(function (d, i, a) { return d && a.indexOf(d) === i; });
+  var f = function (id, label, val, type) { return '<label>' + label + '</label><input id="' + id + '" type="' + (type || 'text') + '" value="' + esc(val) + '">'; };
+  el.innerHTML = '<form class="card" id="ef"><h2>' + (no ? '従業員の編集' : '従業員の追加') + '</h2>' + f('eno', '従業員番号', e.no) + f('en', '氏名', e.name) + f('ed', '部門', e.dept) + '<datalist id="dl">' + depts.map(function (d) { return '<option value="' + esc(d) + '"></option>'; }).join('') + '</datalist>' + f('et', '区分', e.type) +
+    f('eh', '入社日', e.hired, 'date') + f('er', '退職日', e.retired, 'date') + f('ew', '週所定労働日数（固定の人／実績がないときの予備）', e.weekDays, 'number') + f('eww', '週所定労働時間（例：18）', e.weekHours, 'number') + '<label>付与日数の決め方</label><select id="ejg"><option value="自動">自動（月次実績から）</option><option value="固定"' + (e.judge === '固定' ? ' selected' : '') + '>固定（下の週所定を使う）</option></select>' + f('eday', '有給1日分の時間（空欄はパート4・正社員8）', e.dayHours, 'number') + f('em', 'メール（結果通知用）', e.mail, 'email') + f('ec', '備考', e.note) +
+    '<label><input type="checkbox" id="etg"' + (e.target ? ' checked' : '') + '>有給の対象</label><p class="row"><button>保存</button><button type="button" class="sec" id="ex">戻る</button></p></form>';
+  if (no) $('eno').readOnly = true;
+  $('ed').setAttribute('list', 'dl');
+  $('ew').step = '0.5'; $('eww').step = '0.25'; $('eday').step = '0.25';
+  $('ex').onclick = renderAdmin;
+  $('ef').onsubmit = function (ev) {
+    ev.preventDefault();
+    call('saveEmployee', [token, { isNew: !no, no: $('eno').value, name: $('en').value, dept: $('ed').value, type: $('et').value, hired: $('eh').value, retired: $('er').value,
+      weekDays: $('ew').value, weekHours: $('eww').value, dayHours: $('eday').value, judge: $('ejg').value, mail: $('em').value, note: $('ec').value, target: $('etg').checked }], function () { reload('保存しました。'); });
+  };
+}
+showTop();
+</script>
+</body>
+</html>
