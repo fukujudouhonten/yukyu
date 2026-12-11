@@ -42,6 +42,8 @@ nav button.on{background:var(--main);color:#fff}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-size:14px}
 th,td{border-bottom:1px solid var(--line);padding:6px;text-align:left;white-space:nowrap}
+#busy{position:fixed;top:0;left:0;right:0;height:4px;background:linear-gradient(90deg,transparent,var(--main),transparent);background-size:40% 100%;background-repeat:no-repeat;animation:bz 1s linear infinite;display:none;z-index:10}
+#busy.on{display:block}@keyframes bz{from{background-position:-40% 0}to{background-position:140% 0}}
 #msg{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);background:var(--ink);color:#fff;padding:10px 16px;border-radius:8px;max-width:92%;display:none;z-index:9}
 details summary{cursor:pointer;color:var(--main)}
 h3{font-size:13px;color:var(--sub);margin:14px 0 6px}
@@ -61,7 +63,7 @@ td button.link{background:none;border:0;color:var(--main);padding:0;text-decorat
 <header><b id="title">有給休暇確認管理システム（福壽堂本店）</b><div id="hbtns" class="row"></div></header>
 <main id="app"></main>
 <main id="rulesbox" aria-label="有給休暇のルール"></main>
-<div id="msg" role="status"></div>
+<div id="busy" aria-hidden="true"></div><div id="msg" role="status"></div>
 <script>
 /* ▼ Apps Script のウェブアプリURL（…/exec）をここに貼る */
 var API_URL = 'https://script.google.com/macros/s/AKfycbwonOI44ZXCkIeyzfzSQBXrP4X2ZDiq6Bfkr424vUAXsxkbym9hUnReT2ViiddpXRzu/exec';
@@ -71,6 +73,12 @@ var token = '', me = null, page = null, admin = null, tab = 'status', sortKey = 
 var $ = function (id) { return document.getElementById(id); };
 function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
 function toast(t) { var m = $('msg'); m.textContent = t; m.style.display = 'block'; clearTimeout(m._t); m._t = setTimeout(function () { m.style.display = 'none'; }, 6000); }
+/* 処理中の表示：0.3秒以上かかるときだけ上部に動く線を出す。押したボタンは「処理中…」にする */
+function busy(on) {
+  clearTimeout(busy.t);
+  if (on) { busy.t = setTimeout(function () { $('busy').className = 'on'; }, 300); return; }
+  $('busy').className = '';
+}
 function savedKey(v) {
   try { if (v === undefined) return localStorage.getItem('yukyuKey') || ''; localStorage.setItem('yukyuKey', v); } catch (e) {}
   if (v !== undefined) savedKey.mem = v;
@@ -78,7 +86,8 @@ function savedKey(v) {
 }
 function call(fn, args, done) {
   var btns = document.querySelectorAll('button'); btns.forEach(function (b) { b.disabled = true; });
-  var free = function () { btns.forEach(function (b) { b.disabled = false; }); };
+  busy(true);
+  var free = function () { busy(false); btns.forEach(function (b) { b.disabled = false; if (b.dataset.l) { b.textContent = b.dataset.l; delete b.dataset.l; } }); };
   var fail = function (m) {
     free();
     m = String(m).replace(/^Error:\s*/, '');
@@ -112,7 +121,11 @@ function showTop() {
       }).join('') + '</select></div>' +
       '<form class="card" id="al"><h2><label for="apw">管理者の方</label></h2><div class="row"><div class="grow"><input id="apw" type="password" autocomplete="current-password" placeholder="管理者パスワード" required></div><button>管理画面へ</button></div></form>';
     $('who').onchange = function () { var no = this.value; if (no) showLogin(t.staff.filter(function (p) { return p.no === no; })[0]); };
-    $('al').onsubmit = function (ev) { ev.preventDefault(); call('adminLogin', [$('apw').value], function (r) { token = r.token; tab = 'status'; loadAdmin(); }); };
+    $('al').onsubmit = function (ev) {
+      ev.preventDefault();
+      var b = $('al').querySelector('button'); b.dataset.l = b.textContent; b.textContent = '確認中…';
+      call('adminLogin', [$('apw').value], function (r) { token = r.token; tab = 'status'; loadAdmin(r.data); });
+    };
     renderRules(t);
     window.scrollTo(0, 0);
   });
@@ -123,7 +136,7 @@ function showLogin(person) {
     '<label for="pin">PIN</label><input id="pin" type="password" autocomplete="current-password" required>' +
     '<p class="row"><button>ログイン</button><button type="button" class="sec" id="back">名前を選び直す</button></p><p class="muted">PINを忘れたときは会社に伝えてください（PINを決め直せるようにします）。初めてなのにこの画面が出たときも、すぐ会社に伝えてください。</p></form>';
   $('back').onclick = showTop;
-  $('lf').onsubmit = function (ev) { ev.preventDefault(); call('login', [person.no, $('pin').value], function (r) { token = r.token; load(); }); };
+  $('lf').onsubmit = function (ev) { ev.preventDefault(); var b = $('lf').querySelector('button'); b.dataset.l = b.textContent; b.textContent = '確認中…'; call('login', [person.no, $('pin').value], function (r) { token = r.token; load(r.page); }); };
   $('pin').focus();
 }
 function showRegister(person) {
@@ -133,7 +146,7 @@ function showRegister(person) {
     '<p class="muted">誕生日・電話番号・111111・123456 のような分かりやすい数字は避けてください。人に教えないでください。</p>' +
     '<p class="row"><button>決定</button><button type="button" class="sec" id="back">名前を選び直す</button></p></form>';
   $('back').onclick = showTop;
-  $('rf').onsubmit = function (ev) { ev.preventDefault(); call('registerPin', [person.no, $('r1').value, $('r2').value], function (r) { token = r.token; toast('PINを登録しました。'); load(); }); };
+  $('rf').onsubmit = function (ev) { ev.preventDefault(); var b = $('rf').querySelector('button'); b.dataset.l = b.textContent; b.textContent = '登録中…'; call('registerPin', [person.no, $('r1').value, $('r2').value], function (r) { token = r.token; toast('PINを登録しました。'); load(r.page); }); };
   $('r1').focus();
 }
 /* ルールは全画面の下に常に表示する */
@@ -152,31 +165,40 @@ function renderRules(t) {
   }).join('');
 }
 function logoutButton() { $('lo').onclick = function () { call('logout', [token], function () { token = ''; showTop(); }); }; }
-function load() {
-  call('getMyPage', [token], function (p) {
+function load(pre) {
+  if (pre && pre.me) return showMy(pre);
+  call('getMyPage', [token], showMy);
+}
+function showMy(p) {
+  {
     page = p; me = p.me; $('title').textContent = '有給休暇確認管理システム（' + p.company + '）';
     $('hbtns').innerHTML = '<button class="small sec" id="pc">PIN変更</button><button class="small sec" id="lo">ログアウト</button>';
     $('pc').onclick = showPin;
     logoutButton();
     if (me.mustChange) return showPin();
     renderMy();
-  });
+  }
 }
-function loadAdmin() {
-  call('getAdminData', [token], function (d) {
+function loadAdmin(pre) {
+  if (pre && pre.overview) return showAdmin(pre);
+  call('getAdminData', [token], showAdmin);
+}
+function showAdmin(d) {
+  {
+    if (!d || !d.overview) return;
     admin = d;
     $('hbtns').innerHTML = '<button class="small sec" id="apc">パスワード変更</button><button class="small sec" id="lo">ログアウト</button>';
     $('apc').onclick = showAdminPassword;
     logoutButton();
     renderAdmin();
     window.scrollTo(0, 0);
-  });
+  }
 }
 function showPin() {
   passwordForm('PINの変更', 'PIN', '数字6桁', me.mustChange ? '仮のPINです。自分だけのPINに変えてください。' : '', me.mustChange ? null : load, 'changePin');
 }
 function showAdminPassword() {
-  passwordForm('管理者パスワードの変更', 'パスワード', '8文字以上', '', loadAdmin, 'changeAdminPassword');
+  passwordForm('管理者パスワードの変更', 'パスワード', '8文字以上', '', function () { loadAdmin(); }, 'changeAdminPassword');
 }
 function passwordForm(title, word, hint, warn, back, fn) {
   $('app').innerHTML = '<form class="card" id="pf"><h2>' + title + '</h2>' + (warn ? '<p class="warn">' + warn + '</p>' : '') +
