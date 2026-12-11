@@ -260,7 +260,7 @@ function renderMy() {
 /* ---- 管理者 ---- */
 function renderAdmin() {
   var due = admin.employees.reduce(function (n, e) { return n + e.due.length; }, 0);
-  var tabs = [['status', '一覧表'], ['att', '月次実績'], ['open', '相談待ち ' + admin.open.length], ['plan', '休みの予定'], ['grant', '付与 ' + due], ['past', '実績・指定'], ['emp', '従業員']];
+  var tabs = [['status', '一覧表'], ['att', '月次実績'], ['open', '相談待ち ' + admin.open.length], ['plan', '休みの予定'], ['grant', '付与・残日数 ' + due], ['past', 'あとから有給・指定'], ['emp', '従業員']];
   $('app').innerHTML = '<nav>' + tabs.map(function (t) { return '<button data-tab="' + t[0] + '" class="' + (tab === t[0] ? 'on' : '') + '">' + t[1] + '</button>'; }).join('') + '</nav><div id="body"></div>';
   document.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { tab = b.dataset.tab; renderAdmin(); }; });
   ({ status: tabStatus, att: tabAtt, open: tabOpen, plan: tabPlan, grant: tabGrant, past: tabPast, emp: tabEmp })[tab]($('body'));
@@ -456,19 +456,29 @@ function tabGrant(el) {
       (x.d.days === null ? '<div class="warn">日数を出せません。「月次実績」を入力するか、「従業員」で週所定日数を入力してください。</div>' :
         '<div class="row"><span><b>' + x.d.days + '日</b></span><button class="small" data-g="' + i + '">この内容で登録</button></div>') + '</div>';
   });
-  h += '</div><form class="card" id="gf"><h2>手入力（導入時の残日数・会社独自の付与・訂正）</h2><label>従業員</label><select id="gno">' + empOptions() + '</select>' +
+  h += '</div><form class="card" id="rmf"><h2>残日数を直す</h2><p class="muted">今の残日数を、正しい日数に直します。増やす分は「調整」の付与として今日付で足し、減らす分は古い付与から差し引きます（年5日の取得には数えません）。日付の分かる取得は「あとから有給にする」で登録してください。</p>' +
+    '<label>従業員</label><select id="rmno">' + empOptions() + '</select><p id="rmnow" class="muted"></p><label>正しい残日数</label><input type="number" id="rmv" min="0" max="80" step="0.5" required><label>理由（必須）</label><input id="rmm" required placeholder="例：電話連絡で12/3に取得済み、台帳と照合"><p><button>この日数に直す</button></p></form>' +
+    '<form class="card" id="gf"><h2>手入力（導入時の残日数・会社独自の付与・訂正）</h2><label>従業員</label><select id="gno">' + empOptions() + '</select>' +
     '<label>付与日</label><input type="date" id="gd" required><label>日数</label><input type="number" id="gn" min="0" max="40" step="0.5" required><label>メモ</label><input id="gm"><p><button>登録</button></p></form>';
   el.innerHTML = h;
   el.querySelectorAll('[data-g]').forEach(function (b) {
     b.onclick = function () { var x = list[b.dataset.g]; call('addGrant', [token, x.e.no, x.d.date, x.d.days, '法定', ''], function () { reload('付与を登録しました。'); }); };
   });
+  var showNow = function () { var e = admin.employees.filter(function (x) { return x.no === $('rmno').value; })[0]; $('rmnow').textContent = e && e.summary ? '今の残日数：' + e.summary.remain + '日' : ''; };
+  $('rmno').onchange = showNow; showNow();
+  $('rmf').onsubmit = function (ev) {
+    ev.preventDefault();
+    var e = admin.employees.filter(function (x) { return x.no === $('rmno').value; })[0];
+    if (!confirm(e.name + ' さんの残日数を ' + e.summary.remain + '日 → ' + $('rmv').value + '日 に直しますか？')) return;
+    call('adjustRemain', [token, e.no, $('rmv').value, $('rmm').value], function (r) { reload(r.name + ' さんの残日数を ' + r.from + '日 → ' + r.to + '日 に直しました。'); });
+  };
   $('gf').onsubmit = function (ev) { ev.preventDefault(); call('addGrant', [token, $('gno').value, $('gd').value, $('gn').value, '調整', $('gm').value], function () { reload('登録しました。'); }); };
 }
 function tabPast(el) {
-  el.innerHTML = '<form class="card" id="af"><h2>取得実績・会社の時季指定</h2><p class="muted">導入前に取った有給や、欠勤を本人の希望で有給に振り替えた分を登録します。年5日に足りない人は、本人の意見を聞いて「会社の時季指定」にチェックし、先の日付を登録します。</p><label>従業員</label><select id="ano">' + empOptions() + '</select>' +
-    '<label><input type="checkbox" id="ads">会社の時季指定（メモに本人の意見を入力）</label><label>取得日</label><input type="date" id="ad" max="' + admin.today + '" required><label>区分</label><select id="ak"><option>全日</option><option>午前半休</option><option>午後半休</option></select><label>メモ</label><input id="am"><p><button>登録</button></p></form>';
+  el.innerHTML = '<form class="card" id="af"><h2>あとから有給にする（取得実績）・会社の時季指定</h2><p class="muted">アプリを使わずに休んだ日（電話で連絡があった日など）や、欠勤を本人の希望で有給に振り替えた日を、あとから有給として登録します。確定扱いになり、残日数が減ります。数日続けて休んだときは「いつまで」も入れると、定休日・休業日を除いてまとめて登録します。年5日に足りない人は、本人の意見を聞いて「会社の時季指定」にチェックし、先の日付を登録します。</p><label>従業員</label><select id="ano">' + empOptions() + '</select>' +
+    '<label><input type="checkbox" id="ads">会社の時季指定（メモに本人の意見を入力）</label><div class="row"><div class="grow"><label>取得日（いつから）</label><input type="date" id="ad" max="' + admin.today + '" required></div><div class="grow"><label>いつまで（1日なら空欄）</label><input type="date" id="ad2"></div></div><label>区分</label><select id="ak"><option>全日</option><option>午前半休</option><option>午後半休</option></select><label>メモ</label><input id="am"><p><button>登録</button></p></form>';
   $('ads').onchange = function () { if (this.checked) { $('ad').removeAttribute('max'); $('ad').min = admin.today; } else { $('ad').max = admin.today; $('ad').removeAttribute('min'); } };
-  $('af').onsubmit = function (ev) { ev.preventDefault(); call('addPastLeave', [token, $('ano').value, $('ad').value, $('ak').value, $('am').value, $('ads').checked], function () { reload('登録しました。'); }); };
+  $('af').onsubmit = function (ev) { ev.preventDefault(); call('addPastLeaves', [token, $('ano').value, $('ad').value, $('ad2').value, $('ak').value, $('am').value, $('ads').checked], function (r) { reload(r.count + '日分を登録しました。' + (r.skipped.length ? '登録しなかった日：' + r.skipped.join('、') : '')); }); };
 }
 function tabEmp(el) {
   el.innerHTML = '<div class="card"><h2>従業員</h2><p class="muted">ここで追加・削除・退職日の入力をすると、トップの名前一覧にも反映されます。PINは本人が最初のログイン時に自分で決めます。忘れた人には「PINを決め直させる」を押してください。</p><button class="small" data-edit="">新しく追加</button>' + admin.employees.map(function (e) {
