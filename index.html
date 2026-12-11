@@ -233,7 +233,7 @@ function renderMy() {
   h += '<div class="card"><h2>申請と取得の記録</h2>' + (page.requests.length ? '' : '<p class="muted">まだありません。</p>');
   page.requests.forEach(function (r) {
     h += '<div class="item"><div class="row">' + tag(r.status) + '<b>' + md(r.date) + '</b><span>' + esc(r.kind) + (r.hours ? '（' + r.hours + '時間）' : '') + '</span></div>';
-    if (r.comment) h += '<div class="muted">会社から：' + esc(r.comment) + '</div>';
+    if (r.comment) h += '<div class="' + (r.held ? 'warn' : 'muted') + '">会社から：' + esc(r.held ? String(r.comment).replace(/^【預かり中】/, '会社が預かっています。') : r.comment) + '</div>';
     if (r.status === '変更の相談' || r.status === '時季変更') h += '<div class="warn">事情：' + esc(r.impact) + '<br>別の候補日：' + esc(r.alt) + '</div>';
     if (r.status === '相談中' || r.status === '変更の相談') {
       h += '<p class="row">' + (r.status === '変更の相談' ? '<button class="small" data-act="keep" data-id="' + esc(r.id) + '">希望日のまま相談したい</button>' : '') +
@@ -403,11 +403,14 @@ function tabOpen(el) {
     var subs = admin.employees.filter(function (e) { return e.no !== r.no && e.target && busy.indexOf(e.no) < 0; })
       .sort(function (a, b) { return (b.dept === r.dept) - (a.dept === r.dept); }).map(function (e) { return '<option value="' + esc(e.name) + '">' + esc(e.dept) + '</option>'; }).join('');
     var k = esc(r.id);
-    return '<div class="card" data-card="' + k + '"><div class="row">' + tag(r.status) + (r.late ? '<span class="tag wait">期限後</span>' : '') + (r.date < admin.today ? '<span class="warn">取得日を過ぎています</span>' : '') + '</div>' +
+    var hold = r.status === '相談中' && r.date >= admin.today ? '<details' + (r.held ? '' : ' open') + '><summary>' + (r.held ? '預かり中（' + esc(String(r.heldAt).slice(5, 10).replace('-', '/')) + '〜）・連絡を送り直す' : 'すぐ決められないときは、一旦預かる') + '</summary>' +
+      '<p class="muted">状態は「相談中」のまま、本人に連絡だけします。預かったまま取得日になると、申請どおりの取得になります。取得日の前までに「確定」か「変更の相談」をしてください。</p>' +
+      '<label>本人への連絡</label><input data-f="holdmsg" value="' + esc(r.held ? String(r.comment).replace(/^【預かり中】/, '') : '一旦預かります。シフトと仕事の予定を確認して、' + md(r.date) + 'までに返事をします。') + '"><p><button class="sec" data-do="hold">預かって本人に連絡する</button></p></details>' : '';
+    return '<div class="card" data-card="' + k + '"><div class="row">' + tag(r.status) + (r.held ? '<span class="tag">預かり中</span>' : '') + (r.late ? '<span class="tag wait">期限後</span>' : '') + (r.date < admin.today ? '<span class="warn">取得日を過ぎています</span>' : '') + '</div>' +
       '<h2>' + md(r.date) + '　' + esc(r.name) + '（' + esc(r.dept) + '）' + esc(r.kind) + '</h2>' +
       '<div>仕事の状況：' + esc(r.work) + '</div><div class="muted">相談した相手：' + esc(r.talked || 'なし') + '</div>' +
       (r.reply ? '<div class="warn">本人から：' + esc(r.reply) + '</div>' : '') +
-      '<div class="' + (r.others.length ? 'warn' : 'muted') + '">同じ日の他の休み：' + (away || 'なし') + '<br>' + esc(r.dept) + 'の在籍 ' + r.deptSize + '人</div>' +
+      '<div class="' + (r.others.length ? 'warn' : 'muted') + '">同じ日の他の休み：' + (away || 'なし') + '<br>' + esc(r.dept) + 'の在籍 ' + r.deptSize + '人</div>' + hold +
       '<label>有給の時間（その日の勤務予定。賃金計算に使います。日数は' + r.days + '日）</label><input type="number" data-f="hours" min="0.25" max="8" step="0.25" value="' + r.hours + '">' +
       '<label>本人と相談した日</label><input type="date" data-f="consultDate" max="' + admin.today + '" value="' + esc(r.consultDate) + '">' +
       '<label>業務状況の確認（受注・製造予定・催事・支障の有無）</label><textarea data-f="impact" rows="2">' + esc(r.impact) + '</textarea>' +
@@ -423,6 +426,7 @@ function tabOpen(el) {
       var card = b.closest('[data-card]'), f = {};
       card.querySelectorAll('[data-f]').forEach(function (i) { f[i.dataset.f] = i.type === 'checkbox' ? i.checked : i.value; });
       if (b.dataset.do === 'change' && !confirm('時季変更権を行使します。よろしいですか？')) return;
+      if (b.dataset.do === 'hold') f.comment = f.holdmsg;
       call('decide', [token, card.dataset.card, b.dataset.do, f], function () { reload('登録しました。'); });
     };
   });
