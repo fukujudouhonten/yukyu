@@ -406,6 +406,10 @@ function tabOpen(el) {
     var hold = r.status === '相談中' && r.date >= admin.today ? '<details' + (r.held ? '' : ' open') + '><summary>' + (r.held ? '預かり中（' + esc(String(r.heldAt).slice(5, 10).replace('-', '/')) + '〜）・連絡を送り直す' : 'すぐ決められないときは、一旦預かる') + '</summary>' +
       '<p class="muted">状態は「相談中」のまま、本人に連絡だけします。預かったまま取得日になると、申請どおりの取得になります。取得日の前までに「確定」か「変更の相談」をしてください。</p>' +
       '<label>本人への連絡</label><input data-f="holdmsg" value="' + esc(r.held ? String(r.comment).replace(/^【預かり中】/, '') : '一旦預かります。シフトと仕事の予定を確認して、' + md(r.date) + 'までに返事をします。') + '"><p><button class="sec" data-do="hold">預かって本人に連絡する</button></p></details>' : '';
+    var emp = admin.employees.filter(function (x) { return x.no === r.no; })[0] || {};
+    if (emp.retired && r.date > emp.retired) return '<div class="card" data-card="' + k + '"><div class="row">' + tag(r.status) + '</div><h2>' + md(r.date) + '　' + esc(r.name) + '（' + esc(r.dept) + '）</h2>' +
+      '<p class="warn">退職日（' + md(emp.retired) + '）より後の日です。在籍していない日は有給になりません。</p>' +
+      '<label>本人への連絡（空欄なら定型文）</label><input data-f="comment" placeholder="残りの有給は退職日までの勤務日で相談してください。"><p><button class="sec" data-do="invalid">この人の退職日後の申請をまとめて無効にする</button></p></div>';
     return '<div class="card" data-card="' + k + '"><div class="row">' + tag(r.status) + (r.held ? '<span class="tag">預かり中</span>' : '') + (r.late ? '<span class="tag wait">期限後</span>' : '') + (r.date < admin.today ? '<span class="warn">取得日を過ぎています</span>' : '') + '</div>' +
       '<h2>' + md(r.date) + '　' + esc(r.name) + '（' + esc(r.dept) + '）' + esc(r.kind) + '</h2>' +
       '<div>仕事の状況：' + esc(r.work) + '</div><div class="muted">相談した相手：' + esc(r.talked || 'なし') + '</div>' +
@@ -427,6 +431,7 @@ function tabOpen(el) {
       card.querySelectorAll('[data-f]').forEach(function (i) { f[i.dataset.f] = i.type === 'checkbox' ? i.checked : i.value; });
       if (b.dataset.do === 'change' && !confirm('時季変更権を行使します。よろしいですか？')) return;
       if (b.dataset.do === 'hold') f.comment = f.holdmsg;
+      if (b.dataset.do === 'invalid' && !confirm('退職日より後の申請をすべて「退職日後のため無効」にして、本人に知らせます。よろしいですか？')) return;
       call('decide', [token, card.dataset.card, b.dataset.do, f], function () { reload('登録しました。'); });
     };
   });
@@ -521,7 +526,7 @@ function editEmp(el, no) {
   $('ef').onsubmit = function (ev) {
     ev.preventDefault();
     call('saveEmployee', [token, { isNew: !no, no: $('eno').value, name: $('en').value, dept: $('ed').value, type: $('et').value, hired: $('eh').value, retired: $('er').value,
-      weekDays: $('ew').value, weekHours: $('eww').value, dayHours: $('eday').value, judge: $('ejg').value, mail: $('em').value, note: $('ec').value, target: $('etg').checked }], function () { reload('保存しました。'); });
+      weekDays: $('ew').value, weekHours: $('eww').value, dayHours: $('eday').value, judge: $('ejg').value, mail: $('em').value, note: $('ec').value, target: $('etg').checked }], function (r) { reload('保存しました。' + (r && r.voided ? '退職日より後の申請' + r.voided + '件を無効にし、本人に知らせました。' : '')); });
   };
 }
 showTop();
